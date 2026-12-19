@@ -1,0 +1,5 @@
+config.json
+profile.md
+data/
+__pycache__/
+.DS_Store

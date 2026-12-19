@@ -1,0 +1,9 @@
+{
+  "gemini_api_key": "YOUR_GEMINI_KEY (free at aistudio.google.com)",
+  "adzuna": {"app_id": "YOUR_ADZUNA_ID", "app_key": "YOUR_ADZUNA_KEY (free at developer.adzuna.com)"},
+  "country": "au",
+  "where": "Sydney",
+  "distance_km": 40,
+  "search_words": ["ai", "automation", "python", "developer", "software", "analyst", "fintech", "graduate", "intern", "junior"],
+  "exclude_title_regex": "\\b(senior|sr\\.?|lead|principal|head of|director|manager)\\b"
+}

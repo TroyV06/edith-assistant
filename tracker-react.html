@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Application tracker (React)</title>
+<style>
+  body{margin:0;background:#f4f4f5;color:#1d1d1f;font:15px/1.5 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;padding:20px 12px 60px}
+  .wrap{max-width:720px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 12px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .stat{background:#fff;border:2px solid #000;border-radius:12px;padding:8px;text-align:center}
+  .stat b{display:block;font-size:22px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .chip{border:1px solid #bbb;background:#fff;border-radius:16px;padding:5px 12px;cursor:pointer;font:600 13px inherit}
+  .chip.on{background:#000;color:#fff;border-color:#000}
+  input,select,textarea{font:14px inherit;padding:7px 9px;border:1px solid #bbb;border-radius:9px}
+  .card{background:#fff;border:2px solid #000;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .role{font-weight:700;font-size:17px}
+  .muted{color:#666;font-size:13px}
+  button.primary{background:#000;color:#fff;border:0;border-radius:9px;padding:8px 14px;font-weight:600;cursor:pointer}
+  form.add{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-bottom:14px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="module">
+// React loaded as ES modules from a CDN, so there's no Node.js install and no build step.
+// `htm` gives JSX-like syntax in plain JavaScript: html`<div>${x}</div>` instead of <div>{x}</div>.
+import React, { useState, useEffect, useMemo } from "https://esm.sh/react@18.3.1";
+import { createRoot } from "https://esm.sh/react-dom@18.3.1/client";
+import htm from "https://esm.sh/htm@3.1.1";
+const html = htm.bind(React.createElement);
+
+const API = location.origin;
+
+// ---- data layer: the same JSON API that job_scout.py serves ----
+async function api(path, body) {
+  const res = await fetch(API + path, body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : undefined);
+  return res.json();
+}
+
+// ---- components ----
+
+// A presentational component: it receives props and renders them, with no state of its own.
+function Stats({ apps }) {
+  const count = (pred) => apps.filter(pred).length;
+  const open = (a) => !["Rejected", "Withdrawn", "Hired"].includes(a.status);
+  return html`
+    <div class="stats">
+      <div class="stat"><b>${apps.length}</b>Applied</div>
+      <div class="stat"><b>${count(open)}</b>Still open</div>
+      <div class="stat"><b>${count((a) => ["Interview", "Offer", "Hired"].includes(a.status))}</b>Interviews+</div>
+      <div class="stat"><b>${count((a) => a.status === "Rejected")}</b>Rejected</div>
+    </div>`;
+}
+
+// A controlled form: React state is the single source of truth for each input's value.
+function AddForm({ onAdd }) {
+  const [company, setCompany] = useState("");
+  const [role, setRole] = useState("");
+  const submit = (e) => {
+    e.preventDefault();                       // stop the browser's default full-page form post
+    if (!company && !role) return;
+    onAdd({ company, role, applied: new Date().toISOString().slice(0, 10) });
+    setCompany(""); setRole("");
+  };
+  return html`
+    <form class="add" onSubmit=${submit}>
+      <input placeholder="Company" value=${company} onInput=${(e) => setCompany(e.target.value)} />
+      <input placeholder="Role" value=${role} onInput=${(e) => setRole(e.target.value)} />
+      <button class="primary">+ Add</button>
+    </form>`;
+}
+
+function AppCard({ app, statuses, onChange }) {
+  return html`
+    <div class="card">
+      <div class="row" style=${{ justifyContent: "space-between" }}>
+        <div>
+          <div class="role">${app.role || "(role)"}</div>
+          <div class="muted">${app.company}${app.applied ? " · applied " + app.applied : ""}</div>
+        </div>
+        <select value=${app.status} onChange=${(e) => onChange({ id: app.id, status: e.target.value })}>
+          ${statuses.map((s) => html`<option key=${s}>${s}</option>`)}
+        </select>
+      </div>
+      ${app.next && html`<div class="muted">Next: ${app.next}${app.next_date ? " (" + app.next_date + ")" : ""}</div>`}
+    </div>`;
+}
+
+// The parent component owns the state and passes data down and callbacks up ("lifting state up").
+function App() {
+  const [apps, setApps] = useState([]);
+  const [statuses, setStatuses] = useState([]);
+  const [filter, setFilter] = useState("All");
+  const [query, setQuery] = useState("");
+  const [error, setError] = useState("");
+
+  // useEffect with [] runs once after the first render: load the data.
+  useEffect(() => {
+    api("/tracker/list")
+      .then((d) => { setApps(d.apps || []); setStatuses(d.statuses || []); })
+      .catch(() => setError("Couldn't load. Is `python3 job_scout.py serve` running?"));
+  }, []);
+
+  // Save to the server, then update local state with what the server returns.
+  async function save(change) {
+    const r = await api("/tracker/save", change);
+    if (!r.ok) return setError(r.error || "Couldn't save");
+    setApps((prev) => {                       // functional update: always based on the latest state
+      const rest = prev.filter((a) => a.id !== r.item.id);
+      return [r.item, ...rest];
+    });
+  }
+
+  // useMemo: only recompute the filtered list when its inputs change.
+  const shown = useMemo(() => {
+    const q = query.toLowerCase();
+    return apps
+      .filter((a) => filter === "All" || a.status === filter)
+      .filter((a) => !q || (a.company + " " + a.role).toLowerCase().includes(q))
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  }, [apps, filter, query]);
+
+  return html`
+    <div class="wrap">
+      <h1>📋 Applications</h1>
+      ${error && html`<p style=${{ color: "#b91c1c" }}>${error}</p>`}
+      <${Stats} apps=${apps} />
+      <${AddForm} onAdd=${save} />
+      <div class="bar">
+        ${["All", ...statuses].map((s) => html`
+          <button key=${s} class=${"chip" + (s === filter ? " on" : "")} onClick=${() => setFilter(s)}>${s}</button>`)}
+        <input placeholder="Search" value=${query} onInput=${(e) => setQuery(e.target.value)} />
+      </div>
+      ${shown.length
+        ? shown.map((a) => html`<${AppCard} key=${a.id} app=${a} statuses=${statuses} onChange=${save} />`)
+        : html`<p class="muted">Nothing here yet.</p>`}
+    </div>`;
+}
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);
+</script>
+</body>
+</html>

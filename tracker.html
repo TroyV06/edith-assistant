@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job tracker</title>
+<style>
+body{margin:0;background:#f4f4f5;color:#1d1d1f;font:15px/1.5 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;padding:18px 12px 80px}
+h1{font-size:26px;margin:0 0 4px;text-align:center}
+.lead{max-width:720px;margin:0 auto 14px;color:#555;text-align:center}
+.wrap{max-width:720px;margin:0 auto}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.stat{background:#fff;border:2px solid #000;border-radius:12px;padding:8px;text-align:center}
+.stat b{display:block;font-size:24px;line-height:1.1}
+.stat span{font-size:12px;color:#666;text-transform:uppercase}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.bar button,.btn{border:1px solid #ccc;background:#fff;border-radius:16px;padding:6px 12px;font:600 13px -apple-system,sans-serif;cursor:pointer;color:#1d1d1f}
+.bar button.on{background:#000;color:#fff;border-color:#000}
+.btn.primary{background:#000;color:#fff;border-color:#000}
+.btn.danger{color:#b42318;border-color:#e4a5a0}
+#q{flex:1 1 160px;border:1px solid #ccc;border-radius:16px;padding:6px 12px;font:14px -apple-system,sans-serif}
+.app{background:#fff;border:2px solid #000;border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.app.dim{border-color:#ccc;opacity:.8}
+.top{display:flex;gap:10px;align-items:flex-start}
+.top .main{flex:1;min-width:0}
+.co{font-size:12px;text-transform:uppercase;color:#666;letter-spacing:.02em}
+.role{font-size:17px;font-weight:700;line-height:1.3;margin:2px 0}
+.sub{color:#555;font-size:13px}
+.notes{margin:6px 0 0;font-size:14px;white-space:pre-wrap}
+.next{margin-top:6px;font-size:14px;background:#fff7d6;border-radius:8px;padding:4px 8px;display:inline-block}
+.next.late{background:#ffe1de}
+select.st{font:600 13px -apple-system,sans-serif;border-radius:10px;padding:4px 6px;border:1.5px solid #000;background:#fff}
+.pill{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:1px}
+.links{margin-top:8px;display:flex;gap:12px;font-size:13px}
+.links a{color:#255bee;cursor:pointer;text-decoration:none}
+form.edit{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+form.edit label{font-size:12px;color:#666;display:flex;flex-direction:column;gap:2px}
+form.edit .full{grid-column:1/-1}
+form.edit input,form.edit select,form.edit textarea{font:14px -apple-system,sans-serif;border:1px solid #bbb;border-radius:8px;padding:6px 8px}
+form.edit textarea{min-height:60px}
+.acts{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+.saved{font-size:12px;color:#1a7f37}
+.empty{text-align:center;color:#666;margin-top:40px}
+#addbox{display:none}
+@media (max-width:520px){.stats{grid-template-columns:repeat(2,1fr)}form.edit{grid-template-columns:1fr}}
+</style></head><body>
+<h1>📋 Job tracker</h1>
+<p class="lead">Every job you've applied for, where it's up to, and what's next.
+Change a status from the dropdown and it saves straight away.</p>
+<div class="wrap">
+ <div class="stats" id="stats"></div>
+ <div class="bar" id="bar"></div>
+ <div class="app" id="addbox"></div>
+ <div id="list"></div>
+</div>
+<script>
+const API=location.origin;let apps=[],STATUSES=[],view="all",q="",openId=null;
+const COL={"Applied":"#255bee","Assessment":"#8e44ad","Interview":"#d97706","Offer":"#16a34a","Hired":"#16a34a","Rejected":"#b42318","No reply":"#9ca3af","Withdrawn":"#9ca3af"};
+const ACTIVE=["Applied","Assessment","Interview","Offer"];
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const fmt=d=>d?new Date(d+"T00:00").toLocaleDateString("en-AU",{day:"numeric",month:"short",year:"numeric"}):"";
+const ago=d=>{if(!d)return"";const n=Math.round((Date.now()-new Date(d+"T00:00"))/864e5);return n<=0?"today":n<14?n+" days ago":n<60?Math.round(n/7)+" weeks ago":Math.round(n/30)+" months ago"};
+async function save(body){const r=await fetch(API+"/tracker/save",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json()}
+function stats(){
+ const n=apps.length,act=apps.filter(a=>ACTIVE.includes(a.status)).length;
+ const heard=apps.filter(a=>!["Applied","No reply"].includes(a.status)).length;
+ const far=apps.filter(a=>["Assessment","Interview","Offer","Hired"].includes(a.status)||/passed|progress to|did the|got to|key info/i.test(a.notes||"")).length;
+ document.getElementById("stats").innerHTML=[["Applied",n],["Still open",act],["Heard back",n?Math.round(heard/n*100)+"%":"–"],["Got past round 1",far]]
+  .map(([l,v])=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+}
+function bar(){
+ const views={active:"Still open",all:"All",waiting:"No reply",rejected:"Rejected",hired:"Hired"};
+ document.getElementById("bar").innerHTML=Object.entries(views).map(([k,l])=>`<button class="${view===k?"on":""}" onclick="view='${k}';render()">${l}</button>`).join("")
+  +`<input id="q" placeholder="Search…" value="${esc(q)}" oninput="q=this.value;list()"><button class="btn primary" onclick="addNew()">+ Add</button>`;
+}
+function pick(){
+ let r=apps.filter(a=>view==="all"||(view==="active"&&ACTIVE.includes(a.status))||(view==="waiting"&&a.status==="No reply")||(view==="rejected"&&a.status==="Rejected")||(view==="hired"&&a.status==="Hired"));
+ if(q){const s=q.toLowerCase();r=r.filter(a=>[a.company,a.role,a.notes].join(" ").toLowerCase().includes(s))}
+ return r.sort((a,b)=>(a.next_date||"9")<(b.next_date||"9")?-1:(a.next_date||"9")>(b.next_date||"9")?1:(b.applied||"").localeCompare(a.applied||""));
+}
+function form(a){
+ return `<form class="edit" onsubmit="event.preventDefault();submit(this,'${a.id||""}')">
+ <label>Company<input name="company" value="${esc(a.company)}" required></label>
+ <label>Role<input name="role" value="${esc(a.role)}"></label>
+ <label>Applied on<input type="date" name="applied" value="${esc(a.applied)}"></label>
+ <label>Status<select name="status">${STATUSES.map(s=>`<option ${s===(a.status||"Applied")?"selected":""}>${s}</option>`).join("")}</select></label>
+ <label>Next step<input name="next" value="${esc(a.next)}" placeholder="e.g. HireVue interview"></label>
+ <label>Next step by<input type="date" name="next_date" value="${esc(a.next_date)}"></label>
+ <label class="full">Link (job ad or email)<input name="link" value="${esc(a.link)}"></label>
+ <label class="full">Notes<textarea name="notes">${esc(a.notes)}</textarea></label>
+ <div class="acts"><button class="btn primary">Save</button><button type="button" class="btn" onclick="openId=null;document.getElementById('addbox').style.display='none';list()">Cancel</button>
+ ${a.id?`<button type="button" class="btn danger" onclick="del('${a.id}')">Delete</button>`:""}<span class="saved" id="msg-${a.id||"new"}"></span></div></form>`;
+}
+function card(a){
+ const dim=["Rejected","No reply","Withdrawn"].includes(a.status);
+ const late=a.next_date&&a.next_date<today();
+ return `<div class="app ${dim?"dim":""}"><div class="top"><div class="main">
+ <div class="co">${esc(a.company)}</div><div class="role">${esc(a.role)}</div>
+ <div class="sub">${a.applied?"Applied "+fmt(a.applied)+" · "+ago(a.applied):"Date unknown"}</div></div>
+ <div><span class="pill" style="background:${COL[a.status]||"#999"}"></span><select class="st" onchange="setStatus('${a.id}',this.value)">${STATUSES.map(s=>`<option ${s===a.status?"selected":""}>${s}</option>`).join("")}</select></div></div>
+ ${a.next?`<div class="next ${late?"late":""}">➡️ ${esc(a.next)}${a.next_date?" · by "+fmt(a.next_date)+(late?" (overdue)":""):""}</div>`:""}
+ ${a.notes?`<p class="notes">${esc(a.notes)}</p>`:""}
+ <div class="links">${a.link?`<a href="${esc(a.link)}" target="_blank" rel="noopener">Open email / ad ↗</a>`:""}<a onclick="openId=openId==='${a.id}'?null:'${a.id}';list()">${openId===a.id?"Close":"Edit"}</a><span class="saved" id="s-${a.id}"></span></div>
+ ${openId===a.id?form(a):""}</div>`;
+}
+function list(){const r=pick();document.getElementById("list").innerHTML=r.length?r.map(card).join(""):'<p class="empty">Nothing here.</p>'}
+function render(){stats();bar();list()}
+async function setStatus(id,s){const a=apps.find(x=>x.id===id);a.status=s;stats();const el=document.getElementById("s-"+id);
+ try{const r=await save({id,status:s});el.textContent=r.ok?"Saved ✓":"Couldn't save"}catch(e){el.textContent="Couldn't save (Tailscale on?)"}}
+async function submit(f,id){const body=Object.fromEntries(new FormData(f));if(id)body.id=id;const m=document.getElementById("msg-"+(id||"new"));
+ try{const r=await save(body);if(!r.ok){m.textContent="Couldn't save";return}
+  const i=apps.findIndex(x=>x.id===r.item.id);if(i>=0)apps[i]=r.item;else apps.unshift(r.item);
+  openId=null;document.getElementById("addbox").style.display="none";render()}catch(e){m.textContent="Couldn't save (Tailscale on?)"}}
+async function del(id){if(!confirm("Delete this application?"))return;await save({id,delete:true});apps=apps.filter(a=>a.id!==id);openId=null;render()}
+function addNew(){const b=document.getElementById("addbox");b.style.display="block";b.innerHTML="<b>New application</b>"+form({applied:today(),status:"Applied"});b.querySelector("input").focus()}
+fetch(API+"/tracker/list").then(r=>r.json()).then(d=>{apps=d.apps||[];STATUSES=d.statuses||[];render()})
+ .catch(()=>{document.getElementById("list").innerHTML='<p class="empty">Couldn\'t load. Is job_scout.py serve running?</p>'});
+</script>
+</body></html>
